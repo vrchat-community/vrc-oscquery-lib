@@ -99,13 +99,11 @@ public class AndroidDiscoveryJava {
             @Override
             public void onStopDiscoveryFailed(String serviceType, int errorCode) {
                 Log.e(TAG, "Stop discovery failed: Error code:" + errorCode);
-                nsdManager.stopServiceDiscovery(this);
             }
 
             @Override
             public void onStartDiscoveryFailed(String serviceType, int errorCode) {
                 Log.e(TAG, "Start discovery failed: Error code:" + errorCode);
-                nsdManager.stopServiceDiscovery(this);
             }
 
             @Override
