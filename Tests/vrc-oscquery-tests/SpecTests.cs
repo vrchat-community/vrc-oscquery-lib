@@ -436,6 +436,29 @@ namespace VRC.OSCQuery.Tests
             service.Dispose();
         }
 
+        [Test]
+        public async Task OSCQueryServiceFluent_WithIdleConnection_ClosesConnection()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .Build();
+
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port);
+            using var stream = client.GetStream();
+
+            // Send nothing; the server should give up and close rather than hold the socket open.
+            var read = stream.ReadAsync(new byte[1], 0, 1);
+            var finished = await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(15)));
+
+            Assert.That(finished, Is.SameAs(read), "Server kept an idle connection open");
+            Assert.That(await read, Is.EqualTo(0));
+
+            service.Dispose();
+        }
+
         /// <summary>
         /// Sends a raw GET so the Host header can be set to values HttpClient refuses to send.
         /// Passing null omits the header, as an HTTP/1.0 client may.

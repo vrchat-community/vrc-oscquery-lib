@@ -82,7 +82,24 @@ namespace VRC.OSCQuery
                 using (client)
                 using (var stream = client.GetStream())
                 {
-                    var request = await ReadRequest(stream);
+                    OSCQueryHttpRequest request;
+
+                    // Closing the client aborts the pending read, which also works on net462 where
+                    // NetworkStream.ReadAsync ignores cancellation tokens.
+                    using (var timeout = new CancellationTokenSource(RequestReadTimeout))
+                    using (timeout.Token.Register(client.Close))
+                    {
+                        try
+                        {
+                            request = await ReadRequest(stream);
+                        }
+                        catch (Exception) when (timeout.IsCancellationRequested)
+                        {
+                            Logger.LogDebug("HTTP client did not send a complete request in time, closing connection.");
+                            return;
+                        }
+                    }
+
                     if (request == null) return;
 
                     if (!IsAllowedHost(request.Host))
@@ -233,6 +250,7 @@ namespace VRC.OSCQuery
         }
 
         private const int MaxHeaderBytes = 8192;
+        private static readonly TimeSpan RequestReadTimeout = TimeSpan.FromSeconds(5);
 
         private static string ReasonPhrase(int statusCode)
         {
