@@ -52,6 +52,7 @@ namespace VRC.OSCQuery
         /// Retained for API compatibility with the previous HttpListener-based context.
         /// The actual Content-Length sent is derived from the bytes written to <see cref="OutputStream"/>.
         /// </summary>
+        [Obsolete("Ignored: Content-Length is computed from the bytes written to OutputStream.")]
         public long ContentLength64 { get; set; }
 
         public int StatusCode { get; set; } = 200;
