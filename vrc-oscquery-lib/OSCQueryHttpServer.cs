@@ -85,6 +85,16 @@ namespace VRC.OSCQuery
                     var request = await ReadRequest(stream);
                     if (request == null) return;
 
+                    if (!IsAllowedHost(request.Host))
+                    {
+                        Logger.LogWarning($"Rejected HTTP request with disallowed Host header '{request.Host}'.");
+                        var rejection = new OSCQueryHttpResponse { StatusCode = (int)HttpStatusCode.BadRequest };
+                        var message = Encoding.ASCII.GetBytes("Invalid host");
+                        rejection.OutputStream.Write(message, 0, message.Length);
+                        await WriteResponse(stream, rejection);
+                        return;
+                    }
+
                     var context = new OSCQueryHttpContext(request);
                     await RunMiddleware(context);
                     await WriteResponse(stream, context.Response);
@@ -148,7 +158,54 @@ namespace VRC.OSCQuery
             // irrelevant to routing here, so a fixed placeholder keeps parsing simple.
             var url = new Uri(new Uri("http://localhost"), rawUrl);
 
-            return new OSCQueryHttpRequest(method, rawUrl, url);
+            return new OSCQueryHttpRequest(method, rawUrl, url, FindHeader(headerText, "Host"));
+        }
+
+        private static string FindHeader(string headerText, string name)
+        {
+            foreach (var line in headerText.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var separator = line.IndexOf(':');
+                if (separator <= 0) continue;
+
+                if (string.Equals(line.Substring(0, separator).Trim(), name, StringComparison.OrdinalIgnoreCase))
+                    return line.Substring(separator + 1).Trim();
+            }
+
+            return null;
+        }
+
+        private static readonly string MachineName = Dns.GetHostName();
+
+        /// <summary>
+        /// Guards against DNS rebinding, where a web page points its own domain at this machine to
+        /// read the OSCQuery tree. Only names that public DNS cannot hand to an attacker are
+        /// accepted: IP literals, localhost, this machine's name, and mDNS ".local" names.
+        /// Requests without a Host header come from non-browser clients and are allowed.
+        /// </summary>
+        private static bool IsAllowedHost(string host)
+        {
+            if (host == null) return true;
+
+            // A Host header carries only a name and optional port; anything else could smuggle a
+            // different authority past Uri parsing, such as "evil.com@127.0.0.1".
+            if (host.IndexOfAny(new[] { '@', '/', '\\', '?', '#' }) >= 0) return false;
+
+            if (!Uri.TryCreate($"http://{host}/", UriKind.Absolute, out var uri)) return false;
+
+            switch (uri.HostNameType)
+            {
+                case UriHostNameType.IPv4:
+                case UriHostNameType.IPv6:
+                    return true;
+                case UriHostNameType.Dns:
+                    var name = uri.Host.TrimEnd('.');
+                    return string.Equals(name, "localhost", StringComparison.OrdinalIgnoreCase)
+                           || string.Equals(name, MachineName, StringComparison.OrdinalIgnoreCase)
+                           || name.EndsWith(".local", StringComparison.OrdinalIgnoreCase);
+                default:
+                    return false;
+            }
         }
 
         private async Task WriteResponse(NetworkStream stream, OSCQueryHttpResponse response)
@@ -182,6 +239,7 @@ namespace VRC.OSCQuery
             switch (statusCode)
             {
                 case 200: return "OK";
+                case 400: return "Bad Request";
                 case 404: return "Not Found";
                 default: return "Unknown";
             }

@@ -31,11 +31,15 @@ namespace VRC.OSCQuery
 
         public string HttpMethod { get; }
 
-        public OSCQueryHttpRequest(string httpMethod, string rawUrl, Uri url)
+        /// <summary>Value of the Host header, or null if the request did not send one.</summary>
+        public string Host { get; }
+
+        public OSCQueryHttpRequest(string httpMethod, string rawUrl, Uri url, string host)
         {
             HttpMethod = httpMethod;
             RawUrl = rawUrl;
             Url = url;
+            Host = host;
         }
     }
 

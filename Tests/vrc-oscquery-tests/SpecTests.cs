@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -338,6 +340,121 @@ namespace VRC.OSCQuery.Tests
             Assert.True(result.IsSuccessStatusCode);
 
             service.Dispose();
+        }
+
+        [Test]
+        public async Task OSCQueryServiceFluent_WithOscIP_ReturnsOscIPInHostInfo()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var oscIp = IPAddress.Parse("192.168.1.50");
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .WithOscIP(oscIp)
+                .StartHttpServer()
+                .Build();
+
+            var hostInfo = await Extensions.GetHostInfo(IPAddress.Loopback, port);
+            Assert.That(hostInfo.oscIP, Is.EqualTo(oscIp.ToString()));
+
+            service.Dispose();
+        }
+
+        [Test]
+        public void OSCQueryServiceFluent_WithHostIPAny_DoesNotReportUnroutableOscIP()
+        {
+            var service = new OSCQueryServiceBuilder()
+                .WithHostIP(IPAddress.Any)
+                .Build();
+
+            Assert.That(service.HostInfo.oscIP, Is.Not.EqualTo(IPAddress.Any.ToString()));
+
+            service.Dispose();
+        }
+
+        [TestCase("localhost")]
+        [TestCase("localhost:8060")]
+        [TestCase("127.0.0.1:8060")]
+        [TestCase("192.168.1.50")]
+        [TestCase("[::1]:8060")]
+        [TestCase("oscquery-test.local:8060")]
+        public async Task OSCQueryServiceFluent_WithAllowedHostHeader_Returns200(string host)
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .Build();
+
+            Assert.That(await GetStatusCodeWithHostHeader(port, host), Is.EqualTo(200));
+
+            service.Dispose();
+        }
+
+        [Test]
+        public async Task OSCQueryServiceFluent_WithMachineNameHostHeader_Returns200()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .Build();
+
+            Assert.That(await GetStatusCodeWithHostHeader(port, Dns.GetHostName()), Is.EqualTo(200));
+
+            service.Dispose();
+        }
+
+        [Test]
+        public async Task OSCQueryServiceFluent_WithoutHostHeader_Returns200()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .Build();
+
+            Assert.That(await GetStatusCodeWithHostHeader(port, null), Is.EqualTo(200));
+
+            service.Dispose();
+        }
+
+        [TestCase("evil.example.com")]
+        [TestCase("evil.example.com:8060")]
+        [TestCase("127.0.0.1.nip.io")]
+        [TestCase("evil.example.com@127.0.0.1")]
+        [TestCase("127.0.0.1/evil.example.com")]
+        public async Task OSCQueryServiceFluent_WithPublicDnsHostHeader_Returns400(string host)
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .Build();
+
+            Assert.That(await GetStatusCodeWithHostHeader(port, host), Is.EqualTo(400));
+
+            service.Dispose();
+        }
+
+        /// <summary>
+        /// Sends a raw GET so the Host header can be set to values HttpClient refuses to send.
+        /// Passing null omits the header, as an HTTP/1.0 client may.
+        /// </summary>
+        private static async Task<int> GetStatusCodeWithHostHeader(int port, string? host)
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port);
+            using var stream = client.GetStream();
+
+            var request = host == null
+                ? "GET / HTTP/1.0\r\n\r\n"
+                : $"GET / HTTP/1.1\r\nHost: {host}\r\n\r\n";
+            var requestBytes = Encoding.ASCII.GetBytes(request);
+            await stream.WriteAsync(requestBytes);
+
+            using var reader = new StreamReader(stream, Encoding.ASCII);
+            var statusLine = await reader.ReadLineAsync();
+            return int.Parse(statusLine!.Split(' ')[1]);
         }
 
         [Test]
