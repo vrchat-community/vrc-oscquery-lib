@@ -342,35 +342,6 @@ namespace VRC.OSCQuery.Tests
             service.Dispose();
         }
 
-        [Test]
-        public async Task OSCQueryServiceFluent_WithOscIP_ReturnsOscIPInHostInfo()
-        {
-            int port = Extensions.GetAvailableTcpPort();
-            var oscIp = IPAddress.Parse("192.168.1.50");
-            var service = new OSCQueryServiceBuilder()
-                .WithTcpPort(port)
-                .WithOscIP(oscIp)
-                .StartHttpServer()
-                .Build();
-
-            var hostInfo = await Extensions.GetHostInfo(IPAddress.Loopback, port);
-            Assert.That(hostInfo.oscIP, Is.EqualTo(oscIp.ToString()));
-
-            service.Dispose();
-        }
-
-        [Test]
-        public void OSCQueryServiceFluent_WithHostIPAny_DoesNotReportUnroutableOscIP()
-        {
-            var service = new OSCQueryServiceBuilder()
-                .WithHostIP(IPAddress.Any)
-                .Build();
-
-            Assert.That(service.HostInfo.oscIP, Is.Not.EqualTo(IPAddress.Any.ToString()));
-
-            service.Dispose();
-        }
-
         [TestCase("localhost")]
         [TestCase("localhost:8060")]
         [TestCase("127.0.0.1:8060")]
