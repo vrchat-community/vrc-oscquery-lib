@@ -139,9 +139,14 @@ namespace VRC.OSCQuery
                     await WriteResponse(stream, context.Response);
                 }
             }
+            catch (IOException e)
+            {
+                // The client closed or reset the connection mid-exchange, which is routine.
+                Logger.LogDebug(e, "HTTP client disconnected before the response was sent.");
+            }
             catch (Exception e)
             {
-                Logger.LogError($"Error handling HTTP connection: {e.Message}");
+                Logger.LogError(e, "Error handling HTTP connection.");
             }
         }
 
@@ -340,7 +345,7 @@ namespace VRC.OSCQuery
             }
             catch (Exception e)
             {
-                Logger.LogError($"Could not construct and send Host Info: {e.Message}");
+                Logger.LogError(e, "Could not construct and send Host Info.");
             }
         }
 
@@ -420,7 +425,7 @@ namespace VRC.OSCQuery
             }
             catch (Exception e)
             {
-                Logger.LogError($"Could not serialize node {matchedNode.Name}: {e.Message}");
+                Logger.LogError(e, "Could not serialize node {NodeName}", matchedNode.Name);
             }
 
             // Send Response
