@@ -70,6 +70,14 @@ namespace VRC.OSCQuery
                 {
                     return;
                 }
+                catch (SocketException e)
+                {
+                    // Accept can fail for a single connection, such as a client resetting before it
+                    // is accepted. Keep serving; the delay stops a persistent fault from spinning.
+                    Logger.LogWarning(e, "Failed to accept HTTP connection.");
+                    await Task.Delay(AcceptRetryDelay);
+                    continue;
+                }
 
                 _ = HandleConnection(client);
             }
@@ -293,6 +301,7 @@ namespace VRC.OSCQuery
 
         private const int MaxHeaderBytes = 8192;
         private static readonly TimeSpan RequestReadTimeout = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan AcceptRetryDelay = TimeSpan.FromMilliseconds(100);
 
         private static string ReasonPhrase(int statusCode)
         {
