@@ -28,7 +28,16 @@ namespace VRC.OSCQuery
         } 
         
         public IPAddress HostIP { get; set; } = IPAddress.Loopback;
-        public IPAddress OscIP { get; set; } = IPAddress.Loopback;
+        private IPAddress _oscIp = IPAddress.Loopback;
+        public IPAddress OscIP
+        {
+            get => _oscIp;
+            set
+            {
+                _oscIp = value;
+                HostInfo.oscIP = GetAdvertisableIP(value).ToString();
+            }
+        }
         
         public static ILogger<OSCQueryService> Logger { get; set; } = new NullLogger<OSCQueryService>();
 
