@@ -523,6 +523,90 @@ namespace VRC.OSCQuery.Tests
             service.Dispose();
         }
 
+        [Test]
+        public async Task OSCQueryServiceFluent_WithMiddleware_ServesCustomResponse()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            const string body = "custom middleware response";
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .WithMiddleware(async (context, next) =>
+                {
+                    if (context.Request.Url.LocalPath != "/custom")
+                    {
+                        next();
+                        return;
+                    }
+
+                    context.Response.ContentType = "text/plain";
+                    using (var writer = new StreamWriter(context.Response.OutputStream))
+                    {
+                        await writer.WriteAsync(body);
+                    }
+                })
+                .Build();
+
+            var response = await new HttpClient().GetAsync($"http://localhost:{port}/custom");
+
+            Assert.True(response.IsSuccessStatusCode);
+            Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/plain"));
+            Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo(body));
+
+            service.Dispose();
+        }
+
+        [Test]
+        public async Task OSCQueryServiceFluent_WithMiddlewareCallingNext_FallsThroughToRootNode()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var middlewareRan = false;
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .WithMiddleware((context, next) =>
+                {
+                    middlewareRan = true;
+                    next();
+                    return Task.CompletedTask;
+                })
+                .Build();
+
+            var response = await new HttpClient().GetAsync($"http://localhost:{port}/");
+            var root = JsonConvert.DeserializeObject<OSCQueryNode>(await response.Content.ReadAsStringAsync());
+
+            Assert.True(middlewareRan);
+            Assert.True(response.IsSuccessStatusCode);
+            Assert.That(root!.FullPath, Is.EqualTo("/"));
+
+            service.Dispose();
+        }
+
+        [Test]
+        public async Task OSCQueryServiceFluent_WithNonAsciiDescription_ReturnsCompleteBody()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .Build();
+
+            // Multi-byte UTF-8 characters make the byte count exceed the string length, which is
+            // what a Content-Length computed from string.Length got wrong.
+            const string description = "Lautstärke ✓ 音量 🎚";
+            string path = $"/{Guid.NewGuid()}";
+            service.AddEndpoint<int>(path, Attributes.AccessValues.ReadOnly, new object[] { 1 }, description);
+
+            var response = await new HttpClient().GetAsync($"http://localhost:{port}{path}");
+            var bytes = await response.Content.ReadAsByteArrayAsync();
+            var node = JObject.Parse(Encoding.UTF8.GetString(bytes));
+
+            Assert.That(response.Content.Headers.ContentLength, Is.EqualTo(bytes.Length));
+            Assert.That(node[Attributes.DESCRIPTION]!.Value<string>(), Is.EqualTo(description));
+
+            service.Dispose();
+        }
+
         /// <summary>
         /// Sends a raw GET so the Host header can be set to values HttpClient refuses to send.
         /// Passing null omits the header, as an HTTP/1.0 client may.
