@@ -82,7 +82,7 @@ namespace VRC.OSCQuery
                 using (client)
                 using (var stream = client.GetStream())
                 {
-                    OSCQueryHttpRequest request;
+                    string head;
 
                     // Closing the client aborts the pending read, which also works on net462 where
                     // NetworkStream.ReadAsync ignores cancellation tokens.
@@ -91,7 +91,7 @@ namespace VRC.OSCQuery
                     {
                         try
                         {
-                            request = await ReadRequest(stream);
+                            head = await ReadRequestHead(stream);
                         }
                         catch (Exception) when (timeout.IsCancellationRequested)
                         {
@@ -100,20 +100,34 @@ namespace VRC.OSCQuery
                         }
                     }
 
-                    if (request == null) return;
+                    if (head == null) return;
+
+                    var request = ParseRequest(head);
+                    if (request == null)
+                    {
+                        await WriteError(stream, HttpStatusCode.BadRequest, "Malformed request");
+                        return;
+                    }
 
                     if (!IsAllowedHost(request.Host))
                     {
                         Logger.LogWarning($"Rejected HTTP request with disallowed Host header '{request.Host}'.");
-                        var rejection = new OSCQueryHttpResponse { StatusCode = (int)HttpStatusCode.BadRequest };
-                        var message = Encoding.ASCII.GetBytes("Invalid host");
-                        rejection.OutputStream.Write(message, 0, message.Length);
-                        await WriteResponse(stream, rejection);
+                        await WriteError(stream, HttpStatusCode.BadRequest, "Invalid host");
                         return;
                     }
 
                     var context = new OSCQueryHttpContext(request);
-                    await RunMiddleware(context);
+                    try
+                    {
+                        await RunMiddleware(context);
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.LogError(e, "HTTP middleware failed while handling {RawUrl}", request.RawUrl);
+                        await WriteError(stream, HttpStatusCode.InternalServerError, "Internal server error");
+                        return;
+                    }
+
                     await WriteResponse(stream, context.Response);
                 }
             }
@@ -138,9 +152,10 @@ namespace VRC.OSCQuery
 
         /// <summary>
         /// Reads an HTTP request line and headers from the stream. The OSCQuery server is GET-only,
-        /// so the request body is not consumed.
+        /// so the request body is not consumed. Returns null if the client closed the connection
+        /// or sent oversized headers.
         /// </summary>
-        private async Task<OSCQueryHttpRequest> ReadRequest(NetworkStream stream)
+        private async Task<string> ReadRequestHead(NetworkStream stream)
         {
             var headerBytes = new List<byte>(1024);
             var buffer = new byte[1];
@@ -163,8 +178,16 @@ namespace VRC.OSCQuery
                 }
             }
 
-            var headerText = Encoding.ASCII.GetString(headerBytes.ToArray());
-            var requestLine = headerText.Substring(0, headerText.IndexOf("\r\n", StringComparison.Ordinal));
+            return Encoding.ASCII.GetString(headerBytes.ToArray());
+        }
+
+        /// <summary>
+        /// Parses a request line and headers. Returns null if the request line is malformed or its
+        /// target is neither a path nor an absolute http(s) URL.
+        /// </summary>
+        private static OSCQueryHttpRequest ParseRequest(string head)
+        {
+            var requestLine = head.Substring(0, head.IndexOf("\r\n", StringComparison.Ordinal));
             var parts = requestLine.Split(' ');
             if (parts.Length < 2) return null;
 
@@ -172,10 +195,29 @@ namespace VRC.OSCQuery
             var rawUrl = parts[1];
 
             // Build an absolute Uri so middleware can read LocalPath and Query. The authority is
-            // irrelevant to routing here, so a fixed placeholder keeps parsing simple.
-            var url = new Uri(new Uri("http://localhost"), rawUrl);
+            // irrelevant to routing here, so a fixed placeholder keeps parsing simple. Prefixing
+            // rather than resolving against a base keeps a path like "//foo/bar" from being read
+            // as a different authority.
+            Uri url;
+            if (rawUrl.StartsWith("/", StringComparison.Ordinal))
+            {
+                if (!Uri.TryCreate("http://localhost" + rawUrl, UriKind.Absolute, out url)) return null;
+            }
+            else if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out url)
+                     || (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
+            {
+                return null;
+            }
 
-            return new OSCQueryHttpRequest(method, rawUrl, url, FindHeader(headerText, "Host"));
+            return new OSCQueryHttpRequest(method, rawUrl, url, FindHeader(head, "Host"));
+        }
+
+        private async Task WriteError(NetworkStream stream, HttpStatusCode statusCode, string message)
+        {
+            var response = new OSCQueryHttpResponse { StatusCode = (int)statusCode, ContentType = "text/plain" };
+            var body = Encoding.ASCII.GetBytes(message);
+            response.OutputStream.Write(body, 0, body.Length);
+            await WriteResponse(stream, response);
         }
 
         private static string FindHeader(string headerText, string name)
@@ -259,6 +301,7 @@ namespace VRC.OSCQuery
                 case 200: return "OK";
                 case 400: return "Bad Request";
                 case 404: return "Not Found";
+                case 500: return "Internal Server Error";
                 default: return "Unknown";
             }
         }

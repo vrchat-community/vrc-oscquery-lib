@@ -459,19 +459,88 @@ namespace VRC.OSCQuery.Tests
             service.Dispose();
         }
 
+        [TestCase("GARBAGE\r\n\r\n")]
+        [TestCase("GET http://[bad HTTP/1.1\r\n\r\n")]
+        [TestCase("GET ftp://localhost/ HTTP/1.1\r\n\r\n")]
+        public async Task OSCQueryServiceFluent_WithMalformedRequest_Returns400(string request)
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .Build();
+
+            Assert.That(await GetStatusCodeForRawRequest(port, request), Is.EqualTo(400));
+
+            service.Dispose();
+        }
+
+        [Test]
+        public async Task OSCQueryServiceFluent_WithAbsoluteFormRequest_Returns200()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .Build();
+
+            var request = $"GET http://localhost:{port}/ HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n";
+            Assert.That(await GetStatusCodeForRawRequest(port, request), Is.EqualTo(200));
+
+            service.Dispose();
+        }
+
+        [Test]
+        public async Task OSCQueryServiceFluent_WithDoubleSlashPath_DoesNotTreatPathAsHost()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .Build();
+
+            // Resolving "//elsewhere/" against a base URI would make "elsewhere" the host and "/"
+            // the path, serving the root node instead of reporting the path as missing.
+            var request = "GET //elsewhere/ HTTP/1.1\r\nHost: localhost\r\n\r\n";
+            Assert.That(await GetStatusCodeForRawRequest(port, request), Is.EqualTo(404));
+
+            service.Dispose();
+        }
+
+        [Test]
+        public async Task OSCQueryServiceFluent_WithThrowingMiddleware_Returns500()
+        {
+            int port = Extensions.GetAvailableTcpPort();
+            var service = new OSCQueryServiceBuilder()
+                .WithTcpPort(port)
+                .StartHttpServer()
+                .WithMiddleware((context, next) => throw new InvalidOperationException("middleware failure"))
+                .Build();
+
+            var response = await new HttpClient().GetAsync($"http://localhost:{port}/");
+            Assert.That((int)response.StatusCode, Is.EqualTo(500));
+
+            service.Dispose();
+        }
+
         /// <summary>
         /// Sends a raw GET so the Host header can be set to values HttpClient refuses to send.
         /// Passing null omits the header, as an HTTP/1.0 client may.
         /// </summary>
-        private static async Task<int> GetStatusCodeWithHostHeader(int port, string? host)
+        private static Task<int> GetStatusCodeWithHostHeader(int port, string? host)
+        {
+            var request = host == null
+                ? "GET / HTTP/1.0\r\n\r\n"
+                : $"GET / HTTP/1.1\r\nHost: {host}\r\n\r\n";
+            return GetStatusCodeForRawRequest(port, request);
+        }
+
+        private static async Task<int> GetStatusCodeForRawRequest(int port, string request)
         {
             using var client = new TcpClient();
             await client.ConnectAsync(IPAddress.Loopback, port);
             using var stream = client.GetStream();
 
-            var request = host == null
-                ? "GET / HTTP/1.0\r\n\r\n"
-                : $"GET / HTTP/1.1\r\nHost: {host}\r\n\r\n";
             var requestBytes = Encoding.ASCII.GetBytes(request);
             await stream.WriteAsync(requestBytes);
 
